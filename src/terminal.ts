@@ -13,18 +13,34 @@ export function getTerminal (tab: BaseTabComponent): any | null {
 
 /**
  * Resolves once the tab's terminal has an open session (for SSH: connected and logged in),
- * or null after a timeout.
+ * or null if the tab closes first or the session doesn't open within the timeout.
+ *
+ * Tabby starts a terminal's session only when its tab is first shown, so a restored tab
+ * in the background has no session yet; the timeout counts from when the session starts
+ * (frontendIsReady), not from now.
  */
 export async function waitForSession (tab: BaseTabComponent, timeoutMs = 15_000): Promise<any | null> {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-        const terminal = getTerminal(tab)
-        if (terminal?.session?.output$ && terminal.session.open) {
-            return terminal
+    let closed = false
+    const sub = tab.destroyed$?.subscribe({ next: () => { closed = true }, complete: () => { closed = true } })
+    try {
+        let deadline: number | null = null
+        while (!closed) {
+            const terminal = getTerminal(tab)
+            if (terminal?.session?.output$ && terminal.session.open) {
+                return terminal
+            }
+            if (terminal?.frontendIsReady || terminal?.session) {
+                deadline ??= Date.now() + timeoutMs
+                if (Date.now() >= deadline) {
+                    return null
+                }
+            }
+            await sleep(100)
         }
-        await sleep(100)
+        return null
+    } finally {
+        sub?.unsubscribe()
     }
-    return null
 }
 
 /** Waits until the shell has printed something and then gone quiet (i.e. shows its prompt). */
